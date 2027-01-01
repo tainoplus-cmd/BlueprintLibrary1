@@ -1,0 +1,1331 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; manifest-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#123a62">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>Blueprint Library</title>
+<style>:root{color-scheme:light dark;--ink:#10304f;--paper:#eef3f8;--card:#fff;--line:#b7c9dc;--blue:#14497a;--red:#a8321c;--green:#1f6b49;--warn:#fff3cd}
+@media (prefers-color-scheme:dark){:root{--ink:#dbe8f5;--paper:#0d2238;--card:#132f4c;--line:#345a80;--blue:#2e6da8;--red:#f08a74;--green:#6fd0a3;--warn:#4a3b0b}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,"Noto Naskh Arabic",sans-serif}
+header{background:#123a62 linear-gradient(#ffffff14 1px,transparent 1px) 0 0/100% 16px;color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) 12px 10px}
+.title{display:flex;justify-content:space-between;align-items:center;gap:8px}h1{font-size:1.5rem;margin:.2em 0}h2{font-size:1.2rem;margin:1em 0 .4em}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+header button{background:transparent;border-color:#ffffff66;color:#fff;padding:6px 4px;font-size:.9rem}header button[aria-current=page]{background:#fff;color:#123a62}
+main{max-width:900px;margin:auto;padding:12px 12px 48px}
+button,.button,input,select,textarea{font:inherit;min-height:46px;border-radius:4px;border:1px solid var(--line);padding:8px 12px}
+button,.button{background:var(--blue);color:#fff;border-color:var(--blue);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button.quiet,.button.quiet,button.chip{background:transparent;color:var(--ink);border-color:var(--line)}
+button.chip[aria-pressed=true]{background:var(--blue);color:#fff}button.danger{background:transparent;color:var(--red);border-color:var(--red)}
+input,select,textarea{background:var(--card);color:var(--ink);max-width:100%}label{display:block;margin:8px 0}label>input:not([type=checkbox]):not([type=file]),label>textarea,label>select{display:block;width:100%}
+label.button input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;align-items:center}.row input[type=search]{flex:1;min-width:180px}
+.chips{gap:6px}.chips button{white-space:nowrap;min-height:42px;padding:6px 10px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+article{background:var(--card);border:1px solid var(--line);padding:10px}article h3{margin:.4em 0 0;overflow-wrap:anywhere}article p{margin:0;font-size:.92rem}
+article .row{margin-bottom:0}article .row button:first-child{flex:1}.star{font-size:1.3rem}
+canvas{width:100%;aspect-ratio:4/3;background:#123a62 linear-gradient(#ffffff1c 1px,transparent 1px) 0 0/100% 20px}
+.public{color:var(--green);font-weight:600}.bad{color:var(--red);font-weight:700}
+.pick{display:flex;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);padding:10px;min-height:52px}.pick input{width:24px;height:24px;min-height:0;flex:none}
+dl{display:grid;grid-template-columns:1fr auto;gap:4px 12px}dd{margin:0;font-weight:600}
+dialog{width:min(560px,96vw);max-height:92vh;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:14px}
+dialog textarea{width:100%}dialog canvas{max-height:220px}
+#message{position:sticky;top:0;background:var(--card);border-inline-start:4px solid var(--blue);padding:8px 12px;margin:0 0 8px;white-space:pre-line;z-index:2}#message:empty{display:none}
+.warn{background:var(--warn);padding:10px 12px}.note{font-size:.9rem}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="detail"></dialog>
+<noscript>This library needs JavaScript.</noscript>
+<script>(() => {
+  // src/shared/blueprint.ts
+  var LIMITS = { side: 64, volume: 1e5, solid: 3e4, palette: 512, chars: 4e5, name: 48, description: 300 };
+  var AIR = "minecraft:air";
+  var CATEGORIES = ["house", "castle", "farm", "redstone", "decoration", "landscape", "other"];
+  function decodeRuns(bp) {
+    const cells = new Uint16Array(bp.size[0] * bp.size[1] * bp.size[2]);
+    let at = 0;
+    for (let i = 0; i < bp.blocks.length; i += 2) {
+      cells.fill(bp.blocks[i + 1], at, at + bp.blocks[i]);
+      at += bp.blocks[i];
+    }
+    return cells;
+  }
+  function blockCount(bp) {
+    let n = 0;
+    for (let i = 0; i < bp.blocks.length; i += 2) if (bp.palette[bp.blocks[i + 1]].n !== AIR) n += bp.blocks[i];
+    return n;
+  }
+  function dominantBlock(bp) {
+    const totals = /* @__PURE__ */ new Map();
+    for (let i = 0; i < bp.blocks.length; i += 2) {
+      const n = bp.palette[bp.blocks[i + 1]].n;
+      if (n !== AIR) totals.set(n, (totals.get(n) ?? 0) + bp.blocks[i]);
+    }
+    return [...totals].sort((a, b) => b[1] - a[1])[0]?.[0] ?? AIR;
+  }
+  var isInt = (v, min, max) => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+  var ID = /^[a-z0-9_]{1,40}:[a-z0-9_.]{1,80}$/;
+  var KEY = /^[a-z0-9_:]{1,60}$/;
+  function validateBlueprint(v) {
+    if (!v || typeof v !== "object" || v.format !== "bpl" || v.version !== 1) return "Not a version 1 blueprint file.";
+    if (typeof v.name !== "string" || !v.name.trim() || v.name.length > LIMITS.name) return `Name must be 1-${LIMITS.name} characters.`;
+    if (!Array.isArray(v.size) || v.size.length !== 3 || !v.size.every((s) => isInt(s, 1, LIMITS.side))) return `Each side must be 1-${LIMITS.side} blocks.`;
+    const volume = v.size[0] * v.size[1] * v.size[2];
+    if (volume > LIMITS.volume) return `The area is larger than ${LIMITS.volume} blocks.`;
+    if (!Array.isArray(v.palette) || v.palette.length < 1 || v.palette.length > LIMITS.palette) return "Invalid block palette.";
+    for (const p of v.palette) {
+      if (!p || typeof p.n !== "string" || !ID.test(p.n)) return "Invalid block name in palette.";
+      if (p.w !== void 0 && typeof p.w !== "boolean") return "Invalid waterlogged flag.";
+      if (p.s !== void 0) {
+        if (!p.s || typeof p.s !== "object" || Array.isArray(p.s) || Object.keys(p.s).length > 16) return "Invalid block states.";
+        for (const [k, s] of Object.entries(p.s)) {
+          if (!KEY.test(k) || !(typeof s === "boolean" || isInt(s, -1024, 1024) || typeof s === "string" && s.length <= 40)) return "Invalid block state value.";
+        }
+      }
+    }
+    if (!Array.isArray(v.blocks) || v.blocks.length % 2 || v.blocks.length === 0) return "Block data is incomplete.";
+    let total = 0, solid = 0;
+    for (let i = 0; i < v.blocks.length; i += 2) {
+      if (!isInt(v.blocks[i], 1, volume) || !isInt(v.blocks[i + 1], 0, v.palette.length - 1)) return "Block data is corrupted.";
+      total += v.blocks[i];
+      if (v.palette[v.blocks[i + 1]].n !== AIR) solid += v.blocks[i];
+    }
+    if (total !== volume) return "Block data does not match the structure size.";
+    if (solid === 0) return "The structure contains only air.";
+    if (solid > LIMITS.solid) return `More than ${LIMITS.solid} blocks.`;
+    if (v.extras !== void 0) {
+      if (!Array.isArray(v.extras) || v.extras.length > 4e3) return "Invalid extra block data.";
+      for (const e of v.extras) {
+        if (!e || !isInt(e.i, 0, volume - 1)) return "Invalid extra block data.";
+        if (e.sign !== void 0 && !(Array.isArray(e.sign) && e.sign.length <= 2 && e.sign.every((t2) => typeof t2 === "string" && t2.length <= 512))) return "Invalid sign text.";
+        if (e.items !== void 0 && !(Array.isArray(e.items) && e.items.length <= 54 && e.items.every((it) => Array.isArray(it) && isInt(it[0], 0, 255) && typeof it[1] === "string" && ID.test(it[1]) && isInt(it[2], 1, 255)))) return "Invalid container data.";
+      }
+    }
+    return void 0;
+  }
+  function parseBlueprint(text) {
+    if (text.length > LIMITS.chars) throw new Error("The blueprint file is too large.");
+    let v;
+    try {
+      v = JSON.parse(text);
+    } catch {
+      throw new Error("The blueprint data is damaged (not valid JSON).");
+    }
+    const problem = validateBlueprint(v);
+    if (problem) throw new Error(problem);
+    const b = v;
+    return {
+      format: "bpl",
+      version: 1,
+      name: b.name,
+      size: b.size,
+      palette: b.palette.map((p) => ({ n: p.n, ...p.s ? { s: p.s } : {}, ...p.w ? { w: true } : {} })),
+      blocks: b.blocks,
+      ...b.extras ? { extras: b.extras.map((e) => ({ i: e.i, ...e.sign ? { sign: e.sign } : {}, ...e.items ? { items: e.items } : {} })) } : {}
+    };
+  }
+
+  // src/shared/codec.ts
+  var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  function utf8(text) {
+    const out = [];
+    for (const ch of text) {
+      const c = ch.codePointAt(0);
+      if (c < 128) out.push(c);
+      else if (c < 2048) out.push(192 | c >> 6, 128 | c & 63);
+      else if (c < 65536) out.push(224 | c >> 12, 128 | c >> 6 & 63, 128 | c & 63);
+      else out.push(240 | c >> 18, 128 | c >> 12 & 63, 128 | c >> 6 & 63, 128 | c & 63);
+    }
+    return out;
+  }
+  function fromUtf8(b) {
+    let out = "";
+    for (let i = 0; i < b.length; ) {
+      const a = b[i++];
+      const c = a < 128 ? a : a < 224 ? (a & 31) << 6 | b[i++] & 63 : a < 240 ? (a & 15) << 12 | (b[i++] & 63) << 6 | b[i++] & 63 : (a & 7) << 18 | (b[i++] & 63) << 12 | (b[i++] & 63) << 6 | b[i++] & 63;
+      out += String.fromCodePoint(c);
+    }
+    return out;
+  }
+  function toBase64(text) {
+    const b = utf8(text);
+    let out = "";
+    for (let i = 0; i < b.length; i += 3) {
+      const n = b[i] << 16 | (b[i + 1] ?? 0) << 8 | (b[i + 2] ?? 0);
+      const chars = Math.min(4, b.length - i + 1);
+      for (let k = 0; k < chars; k++) out += B64[n >> 18 - 6 * k & 63];
+    }
+    return out;
+  }
+  function fromBase64(text) {
+    const out = [];
+    let buf = 0, bits = 0;
+    for (const ch of text) {
+      const v = B64.indexOf(ch);
+      if (v < 0) throw new Error("bad base64");
+      buf = (buf << 6 | v) & 16777215;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        out.push(buf >> bits & 255);
+      }
+    }
+    return fromUtf8(out);
+  }
+  function crc32(text) {
+    let c = 4294967295;
+    for (const byte of utf8(text)) {
+      c ^= byte;
+      for (let k = 0; k < 8; k++) c = c >>> 1 ^ 3988292384 & -(c & 1);
+    }
+    return (c ^ 4294967295) >>> 0;
+  }
+
+  // src/shared/sharecode.ts
+  function encodeShare(text, partSize = 1200) {
+    const data = toBase64(text), n = Math.max(1, Math.ceil(data.length / partSize)), all = crc32(text).toString(16);
+    return Array.from({ length: n }, (_, i) => {
+      const piece = data.slice(i * partSize, (i + 1) * partSize);
+      return `BPL1.${i + 1}.${n}.${all}.${crc32(piece).toString(16)}.${piece}`;
+    });
+  }
+  var ShareReader = class {
+    id = "";
+    total = 0;
+    parts = /* @__PURE__ */ new Map();
+    add(input) {
+      let error;
+      const found = [...input.replace(/\s+/g, "").matchAll(/BPL1\.(\d+)\.(\d+)\.([0-9a-f]+)\.([0-9a-f]+)\.([A-Za-z0-9_-]+?)(?=BPL1\.|$)/g)];
+      if (!found.length) error = "invalid";
+      for (const [, i, n, all, own, data] of found) {
+        if (crc32(data).toString(16) !== own) {
+          error = "cut";
+          continue;
+        }
+        if (all !== this.id) {
+          this.id = all;
+          this.total = Number(n);
+          this.parts.clear();
+        }
+        if (Number(i) >= 1 && Number(i) <= this.total) this.parts.set(Number(i), data);
+      }
+      const state = { got: this.parts.size, total: this.total };
+      if (!this.total || this.parts.size < this.total) return { ...state, error };
+      let text = "";
+      try {
+        text = fromBase64(Array.from({ length: this.total }, (_, i) => this.parts.get(i + 1)).join(""));
+      } catch {
+        return { ...state, error: "damaged" };
+      }
+      const ok = crc32(text).toString(16) === this.id;
+      this.id = "";
+      this.total = 0;
+      this.parts.clear();
+      return ok ? { ...state, text } : { ...state, error: "damaged" };
+    }
+  };
+
+  // src/shared/identity.ts
+  function contentHash(bp) {
+    const text = JSON.stringify([bp.size, bp.palette, bp.blocks, bp.extras ?? []]);
+    return `${crc32(text).toString(16)}-${text.length.toString(16)}`;
+  }
+
+  // src/phone/core/library.ts
+  var id = () => Date.now().toString(36) + Math.floor(Math.random() * 36 ** 6).toString(36);
+  var clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f§]/g, " ").trim().slice(0, max);
+  function makeItem(bp, meta = {}, now = Date.now()) {
+    const name = clean(meta.name ?? bp.name, LIMITS.name) || "Untitled";
+    const data = { ...bp, name };
+    return {
+      id: typeof meta.id === "string" && /^[a-z0-9]{6,24}$/.test(meta.id) ? meta.id : id(),
+      name,
+      description: clean(meta.description, LIMITS.description),
+      category: CATEGORIES.includes(meta.category) ? meta.category : "other",
+      visibility: meta.visibility === "public" ? "public" : "private",
+      favorite: !!meta.favorite,
+      created: Number(meta.created) || now,
+      modified: Number(meta.modified) || now,
+      ...Number(meta.deleted) ? { deleted: Number(meta.deleted) } : {},
+      hash: contentHash(data),
+      size: data.size,
+      count: blockCount(data),
+      icon: dominantBlock(data),
+      data: JSON.stringify(data)
+    };
+  }
+  function verify(item) {
+    try {
+      return contentHash(parseBlueprint(item.data)) === item.hash ? void 0 : "The content does not match its fingerprint.";
+    } catch (e) {
+      return e.message;
+    }
+  }
+  function importText(text) {
+    if (/BPL1\./.test(text)) {
+      const r = new ShareReader().add(text);
+      if (r.text === void 0) throw new Error(r.error === "cut" ? "Part of the code was cut off. Copy it again." : r.total ? `Only ${r.got} of ${r.total} parts are here. Paste all parts together.` : "That is not a complete blueprint code.");
+      text = r.text;
+    }
+    let v;
+    try {
+      v = JSON.parse(text);
+    } catch {
+      throw new Error("The file is damaged or is not a blueprint.");
+    }
+    if (v?.format === "bpl") return { items: [makeItem(parseBlueprint(text))], skipped: [] };
+    const list = v?.items ?? v?.buildings;
+    if (v?.format !== "bpl-backup" || !Array.isArray(list)) throw new Error("This is not a blueprint or a library backup.");
+    const items2 = [], skipped = [];
+    for (const entry of list.slice(0, 5e3)) {
+      try {
+        const item = makeItem(parseBlueprint(String(entry.data)), entry);
+        if (entry.hash && entry.hash !== item.hash) throw new Error("fingerprint mismatch");
+        items2.push(item);
+      } catch (e) {
+        skipped.push(`${clean(entry?.name, 48) || "?"}: ${e.message}`);
+      }
+    }
+    const p = v.pack;
+    const uuid2 = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+    return { items: items2, skipped, ...p && uuid2.test(p.uuid) && uuid2.test(p.module) && Number.isInteger(p.version) ? { pack: p } : {} };
+  }
+  function merge(existing, incoming) {
+    const hashes = new Map(existing.map((e) => [e.hash, e])), ids = new Set(existing.map((e) => e.id));
+    const added = [], duplicates = [];
+    for (const item of incoming) {
+      const same = hashes.get(item.hash);
+      if (same) {
+        duplicates.push(same);
+        continue;
+      }
+      const next = ids.has(item.id) ? { ...item, id: id() } : item;
+      hashes.set(next.hash, next);
+      ids.add(next.id);
+      added.push(next);
+    }
+    return { added, duplicates };
+  }
+  var makeBackup = (items2, pack) => JSON.stringify({ format: "bpl-backup", version: 2, created: (/* @__PURE__ */ new Date()).toISOString(), pack, items: items2 });
+
+  // src/phone/core/zip.ts
+  var enc = new TextEncoder();
+  var dec = new TextDecoder();
+  var TABLE = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 3988292384 ^ c >>> 1 : c >>> 1;
+    return c >>> 0;
+  });
+  function crcBytes(data) {
+    let c = 4294967295;
+    for (let i = 0; i < data.length; i++) c = TABLE[(c ^ data[i]) & 255] ^ c >>> 8;
+    return (c ^ 4294967295) >>> 0;
+  }
+  function concat(parts) {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  }
+  async function inflate(data, format) {
+    const stream = new Blob([data.slice()]).stream().pipeThrough(new DecompressionStream(format));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  function makeZip(files) {
+    const local = [], central = [];
+    let offset = 0;
+    for (const [path, content] of files) {
+      const name = enc.encode(path), data = typeof content === "string" ? enc.encode(content) : content;
+      const head = new DataView(new ArrayBuffer(30)), entry = new DataView(new ArrayBuffer(46)), crc = crcBytes(data);
+      head.setUint32(0, 67324752, true);
+      head.setUint16(4, 20, true);
+      head.setUint16(6, 2048, true);
+      head.setUint16(12, 23585, true);
+      head.setUint32(14, crc, true);
+      head.setUint32(18, data.length, true);
+      head.setUint32(22, data.length, true);
+      head.setUint16(26, name.length, true);
+      entry.setUint32(0, 33639248, true);
+      entry.setUint16(4, 20, true);
+      new Uint8Array(entry.buffer).set(new Uint8Array(head.buffer, 4, 26), 6);
+      entry.setUint32(42, offset, true);
+      local.push(new Uint8Array(head.buffer), name, data);
+      central.push(new Uint8Array(entry.buffer), name);
+      offset += 30 + name.length + data.length;
+    }
+    const dir = concat(central), end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 101010256, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, dir.length, true);
+    end.setUint32(16, offset, true);
+    return concat([...local, dir, new Uint8Array(end.buffer)]);
+  }
+  async function readZip(file) {
+    const bytes = async (from, to) => new Uint8Array(await file.slice(from, to).arrayBuffer());
+    const view2 = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const tail = await bytes(Math.max(0, file.size - 65557), file.size), t2 = view2(tail);
+    let end = tail.length - 22;
+    while (end >= 0 && t2.getUint32(end, true) !== 101010256) end--;
+    if (end < 0) throw new Error("This file is not a ZIP or .mcworld file, or it is incomplete.");
+    const count = t2.getUint16(end + 10, true), size = t2.getUint32(end + 12, true), start2 = t2.getUint32(end + 16, true);
+    if (start2 === 4294967295 || count === 65535) throw new Error("This world file is too large to read here (ZIP64).");
+    const dir = await bytes(start2, start2 + size), d = view2(dir), out = [];
+    for (let at = 0, i = 0; i < count; i++) {
+      if (d.getUint32(at, true) !== 33639248) throw new Error("The file is damaged.");
+      const method = d.getUint16(at + 10, true), crc = d.getUint32(at + 16, true), packed = d.getUint32(at + 20, true), length = d.getUint32(at + 24, true);
+      const n = d.getUint16(at + 28, true), extra = d.getUint16(at + 30, true), comment = d.getUint16(at + 32, true), where = d.getUint32(at + 42, true);
+      const name = dec.decode(dir.subarray(at + 46, at + 46 + n));
+      out.push({ name, size: length, async data() {
+        const head = view2(await bytes(where, where + 30));
+        const from = where + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+        const raw = await bytes(from, from + packed);
+        if (method !== 0 && method !== 8) throw new Error(`Unsupported compression in ${name}.`);
+        const result = method === 8 ? await inflate(raw, "deflate-raw") : raw;
+        if (result.length !== length || crcBytes(result) !== crc) throw new Error(`${name} is damaged.`);
+        return result;
+      } });
+      at += 46 + n + extra + comment;
+    }
+    return out;
+  }
+
+  // src/phone/core/pack.ts
+  var PACK_LIMIT = 4e6;
+  function uuid() {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = b[6] & 15 | 64;
+    b[8] = b[8] & 63 | 128;
+    const h2 = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h2.slice(0, 8)}-${h2.slice(8, 12)}-${h2.slice(12, 16)}-${h2.slice(16, 20)}-${h2.slice(20)}`;
+  }
+  function packScript(items2, packId) {
+    const data = items2.map((i) => ({ m: { id: i.id, name: i.name, description: i.description.slice(0, 200), size: i.size, count: i.count, icon: i.icon, category: i.category, visibility: i.visibility }, d: i.data }));
+    return `import { system } from "@minecraft/server";
+const PACK = ${JSON.stringify(packId)};
+const ITEMS = ${JSON.stringify(data)};
+system.afterEvents.scriptEventReceive.subscribe(event => {
+  if (event.sourceEntity) return;
+  if (event.id === "bplib:list") system.runJob((function* () {
+    for (const item of ITEMS) { system.sendScriptEvent("bplib:entry", JSON.stringify({ src: PACK, ...item.m })); yield; }
+  })());
+  if (event.id === "bplib:get") {
+    const [src, id] = event.message.split("|");
+    const item = src === PACK && ITEMS.find(x => x.m.id === id);
+    if (item) system.runJob((function* () {
+      const n = Math.ceil(item.d.length / 1500);
+      for (let i = 0; i < n; i++) { system.sendScriptEvent("bplib:chunk", PACK + "|" + id + "|" + i + "|" + n + "|" + item.d.slice(i * 1500, (i + 1) * 1500) + "|"); yield; }
+    })());
+  }
+}, { namespaces: ["bplib"] });
+`;
+  }
+  function makeLibraryPack(items2, info, icon2) {
+    if (!items2.length) throw new Error("Choose at least one building.");
+    const version = [1, 0, info.version];
+    const script = packScript(items2, info.uuid);
+    if (script.length > PACK_LIMIT) throw new Error("Too many large buildings for one pack. Choose fewer.");
+    const manifest = {
+      format_version: 2,
+      header: { name: "My Blueprints (phone library)", description: `${items2.length} buildings. Needs the Blueprint Library add-on.`, uuid: info.uuid, version, min_engine_version: [1, 26, 70] },
+      // A data module marks it as a behaviour pack; its id is derived from the script module's so it stays stable.
+      modules: [{ type: "data", uuid: info.module.slice(0, -1) + (info.module.endsWith("0") ? "1" : "0"), version }, { type: "script", language: "javascript", uuid: info.module, entry: "scripts/main.js", version }],
+      dependencies: [{ module_name: "@minecraft/server", version: "2.12.0" }]
+    };
+    return makeZip([["manifest.json", JSON.stringify(manifest, null, 1)], ["pack_icon.png", icon2], ["scripts/main.js", script]]);
+  }
+
+  // src/phone/core/leveldb.ts
+  var view = (b) => new DataView(b.buffer, b.byteOffset, b.byteLength);
+  function varint(b, at) {
+    let out = 0, scale = 1;
+    for (; ; ) {
+      if (at.i >= b.length) throw new Error("Damaged database (number).");
+      const c = b[at.i++];
+      out += (c & 127) * scale;
+      if (c < 128) return out;
+      scale *= 128;
+    }
+  }
+  var compare = (a, b) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return a.length - b.length;
+  };
+  function snappy(b) {
+    const at = { i: 0 }, out = new Uint8Array(varint(b, at));
+    let o = 0;
+    while (at.i < b.length) {
+      const tag2 = b[at.i++], type = tag2 & 3;
+      if (type === 0) {
+        let len2 = tag2 >> 2;
+        if (len2 >= 60) {
+          const n = len2 - 59;
+          len2 = 0;
+          for (let k = 0; k < n; k++) len2 += b[at.i++] * 256 ** k;
+        }
+        out.set(b.subarray(at.i, at.i + len2 + 1), o);
+        at.i += len2 + 1;
+        o += len2 + 1;
+        continue;
+      }
+      let len, back;
+      if (type === 1) {
+        len = (tag2 >> 2 & 7) + 4;
+        back = tag2 >> 5 << 8 | b[at.i++];
+      } else {
+        len = (tag2 >> 2) + 1;
+        const n = type === 2 ? 2 : 4;
+        back = 0;
+        for (let k = 0; k < n; k++) back += b[at.i++] * 256 ** k;
+      }
+      for (let k = 0; k < len; k++, o++) out[o] = out[o - back];
+    }
+    return out;
+  }
+  async function block(table, offset, size) {
+    const data = table.subarray(offset, offset + size), type = table[offset + size];
+    if (type === 0) return data;
+    if (type === 1) return snappy(data);
+    if (type === 2) return inflate(data, "deflate");
+    if (type === 4) return inflate(data, "deflate-raw");
+    throw new Error(`Unknown database compression ${type}.`);
+  }
+  function* entries(b) {
+    const end = b.length - 4 - view(b).getUint32(b.length - 4, true) * 4;
+    let key = new Uint8Array(0);
+    for (const at = { i: 0 }; at.i < end; ) {
+      const shared = varint(b, at), rest = varint(b, at), size = varint(b, at);
+      const next = new Uint8Array(shared + rest);
+      next.set(key.subarray(0, shared));
+      next.set(b.subarray(at.i, at.i + rest), shared);
+      key = next;
+      at.i += rest;
+      yield [key, b.subarray(at.i, at.i + size)];
+      at.i += size;
+    }
+  }
+  var userKey = (k) => k.subarray(0, k.length - 8);
+  var tag = (k) => view(k).getBigUint64(k.length - 8, true);
+  async function findInTable(table, key) {
+    if (table.length < 48 || view(table).getUint32(table.length - 8, true) !== 2340485975 || view(table).getUint32(table.length - 4, true) !== 3678893348)
+      throw new Error("Damaged database table.");
+    const footer = table.subarray(table.length - 48), at = { i: 0 };
+    varint(footer, at);
+    varint(footer, at);
+    const offset = varint(footer, at), size = varint(footer, at);
+    let best, extra = 1;
+    for (const [last, handle] of entries(await block(table, offset, size))) {
+      if (compare(userKey(last), key) < 0) continue;
+      const h2 = { i: 0 };
+      for (const [k, v] of entries(await block(table, varint(handle, h2), varint(handle, h2)))) {
+        if (compare(userKey(k), key) !== 0) continue;
+        const seq = Number(tag(k) >> 8n);
+        if (!best || seq > best.seq) best = { seq, value: Number(tag(k) & 255n) === 1 ? v.slice() : null };
+      }
+      if (!extra--) break;
+    }
+    return best;
+  }
+  function findInLog(log, key) {
+    let best, parts = [];
+    const read = (record) => {
+      if (record.length < 12) return;
+      let seq = Number(view(record).getBigUint64(0, true));
+      const at = { i: 12 };
+      for (let n = view(record).getUint32(8, true); n > 0 && at.i < record.length; n--, seq++) {
+        const type = record[at.i++], len = varint(record, at), k = record.subarray(at.i, at.i + len);
+        at.i += len;
+        let value = null;
+        if (type === 1) {
+          const size = varint(record, at);
+          value = record.subarray(at.i, at.i + size);
+          at.i += size;
+        }
+        if (compare(k, key) === 0 && (!best || seq >= best.seq)) best = { seq, value: value?.slice() ?? null };
+      }
+    };
+    for (let at = 0; at + 7 <= log.length; ) {
+      const left = 32768 - at % 32768;
+      if (left < 7) {
+        at += left;
+        continue;
+      }
+      const len = log[at + 4] | log[at + 5] << 8, type = log[at + 6];
+      if (type === 0 && len === 0) {
+        at += left;
+        continue;
+      }
+      if (at + 7 + len > log.length) break;
+      const data = log.subarray(at + 7, at + 7 + len);
+      at += 7 + len;
+      if (type === 1) {
+        parts = [];
+        read(data);
+      } else if (type === 2) parts = [data];
+      else if (parts.length) {
+        parts.push(data);
+        if (type === 4) {
+          const whole = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+          let o = 0;
+          for (const p of parts) {
+            whole.set(p, o);
+            o += p.length;
+          }
+          parts = [];
+          read(whole);
+        }
+      }
+    }
+    return best;
+  }
+
+  // src/phone/core/nbt.ts
+  function parseNbt(data) {
+    const v = new DataView(data.buffer, data.byteOffset, data.byteLength), dec2 = new TextDecoder();
+    let at = 0, depth = 0;
+    const need = (n) => {
+      if (at + n > data.length) throw new Error("Damaged world data (NBT).");
+      const from = at;
+      at += n;
+      return from;
+    };
+    const str = () => {
+      const n = v.getUint16(need(2), true);
+      const from = need(n);
+      return dec2.decode(data.subarray(from, from + n));
+    };
+    const count = () => {
+      const n = v.getInt32(need(4), true);
+      if (n < 0 || n > data.length) throw new Error("Damaged world data (NBT).");
+      return n;
+    };
+    const value = (type) => {
+      switch (type) {
+        case 1:
+          return v.getInt8(need(1));
+        case 2:
+          return v.getInt16(need(2), true);
+        case 3:
+          return v.getInt32(need(4), true);
+        case 4:
+          return v.getBigInt64(need(8), true);
+        case 5:
+          return v.getFloat32(need(4), true);
+        case 6:
+          return v.getFloat64(need(8), true);
+        case 7:
+          return Array.from({ length: count() }, () => v.getInt8(need(1)));
+        case 8:
+          return str();
+        case 9: {
+          const inner = data[need(1)];
+          return Array.from({ length: count() }, () => value(inner));
+        }
+        case 10: {
+          if (++depth > 32) throw new Error("Damaged world data (NBT).");
+          const out = /* @__PURE__ */ Object.create(null);
+          for (; ; ) {
+            const t2 = data[need(1)];
+            if (t2 === 0) break;
+            const name = str();
+            out[name] = value(t2);
+          }
+          depth--;
+          return out;
+        }
+        case 11:
+          return Array.from({ length: count() }, () => v.getInt32(need(4), true));
+        case 12:
+          return Array.from({ length: count() }, () => v.getBigInt64(need(8), true));
+        default:
+          throw new Error("Damaged world data (NBT).");
+      }
+    };
+    if (data[need(1)] !== 10) throw new Error("Unexpected world data.");
+    str();
+    return value(10);
+  }
+
+  // src/phone/core/world.ts
+  async function extractFromWorld(file, progress = () => {
+  }) {
+    const files = (await readZip(file)).filter((e) => /(^|\/)db\/[^/]+\.(ldb|log)$/.test(e.name));
+    if (!files.length) throw new Error("No Minecraft world database in this file. Choose an exported .mcworld.");
+    const key = new TextEncoder().encode("DynamicProperties");
+    let best, unreadable = 0;
+    for (const [i, entry] of files.entries()) {
+      try {
+        const data = await entry.data();
+        const hit = entry.name.endsWith(".log") ? findInLog(data, key) : await findInTable(data, key);
+        if (hit && (!best || hit.seq > best.seq)) best = hit;
+      } catch {
+        unreadable++;
+      }
+      progress(Math.round(100 * (i + 1) / files.length));
+    }
+    if (unreadable === files.length) throw new Error("The world database could not be read. It may be encrypted or damaged.");
+    if (!best?.value) return { found: [], damaged: unreadable };
+    return buildings(parseNbt(best.value), unreadable);
+  }
+  function buildings(root, damaged = 0) {
+    const found = /* @__PURE__ */ new Map();
+    for (const pack of Object.values(root)) {
+      if (!pack || typeof pack !== "object") continue;
+      const props = pack;
+      const read = (key) => {
+        const n = props[key];
+        if (typeof n !== "number" || n > 1e3) return void 0;
+        let out = "";
+        for (let i = 0; i < n; i++) {
+          const part = props[`${key}#${i}`];
+          if (typeof part !== "string") return void 0;
+          out += part;
+        }
+        return out;
+      };
+      const names = Object.keys(props).filter((k) => k.startsWith("bpl:") && !k.includes("#"));
+      const info = /* @__PURE__ */ new Map();
+      for (const k of names.filter((k2) => k2.startsWith("bpl:lib:"))) {
+        try {
+          for (const e of JSON.parse(read(k) ?? "[]")) info.set(e.key, e);
+        } catch {
+          damaged++;
+        }
+      }
+      for (const prefix of ["bpl:bp:", "bpl:pj:"]) for (const k of names.filter((k2) => k2.startsWith(prefix))) {
+        try {
+          const bp = parseBlueprint(read(k) ?? "");
+          const meta = info.get(k.slice(prefix.length));
+          const hash = contentHash(bp);
+          if (!found.has(hash)) found.set(hash, { bp: meta ? { ...bp, name: meta.name } : bp, description: meta?.description ?? "", category: meta?.category ?? "other" });
+        } catch {
+          damaged++;
+        }
+      }
+    }
+    return { found: [...found.values()], damaged };
+  }
+
+  // src/phone/db.ts
+  var done = (r) => new Promise((ok, no) => {
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  async function openStore() {
+    try {
+      const open = indexedDB.open("blueprint-library", 1);
+      open.onupgradeneeded = () => {
+        open.result.createObjectStore("items", { keyPath: "id" });
+        open.result.createObjectStore("meta");
+      };
+      const db = await done(open);
+      const tx = (name, mode, work) => new Promise((ok, no) => {
+        const t2 = db.transaction(name, mode);
+        t2.oncomplete = () => ok();
+        t2.onerror = t2.onabort = () => no(t2.error ?? new Error("Storage is full or unavailable."));
+        work(t2.objectStore(name));
+      });
+      return {
+        persistent: true,
+        all: () => done(db.transaction("items").objectStore("items").getAll()),
+        put: (items2) => tx("items", "readwrite", (s) => items2.forEach((i) => s.put(i))),
+        // one transaction: all or nothing
+        remove: (id2) => tx("items", "readwrite", (s) => s.delete(id2)),
+        meta: (key) => done(db.transaction("meta").objectStore("meta").get(key)),
+        setMeta: (key, value) => tx("meta", "readwrite", (s) => s.put(value, key))
+      };
+    } catch {
+      const items2 = /* @__PURE__ */ new Map(), meta = /* @__PURE__ */ new Map();
+      return {
+        persistent: false,
+        all: async () => [...items2.values()],
+        put: async (list) => list.forEach((i) => items2.set(i.id, i)),
+        remove: async (id2) => {
+          items2.delete(id2);
+        },
+        meta: async (k) => meta.get(k),
+        setMeta: async (k, v) => {
+          meta.set(k, v);
+        }
+      };
+    }
+  }
+
+  // src/phone/i18n.ts
+  var AR = {
+    "Blueprint Library": "مكتبة المخططات",
+    "Library": "المكتبة",
+    "Import": "استيراد",
+    "To Minecraft": "إلى ماينكرافت",
+    "Storage": "التخزين",
+    "All": "الكل",
+    "Private": "خاصة",
+    "Shareable": "للمشاركة",
+    "Favorites": "المفضلة",
+    "Trash": "المحذوفات",
+    "Search name or description": "ابحث بالاسم أو الوصف",
+    "All categories": "كل التصنيفات",
+    "house": "منزل",
+    "castle": "قلعة",
+    "farm": "مزرعة",
+    "redstone": "ريدستون",
+    "decoration": "زينة",
+    "landscape": "طبيعة",
+    "other": "أخرى",
+    "No buildings here yet. Use Import to add one from a Minecraft world.": "لا توجد مبانٍ هنا بعد. استخدم «استيراد» لإضافة مبنى من عالم ماينكرافت.",
+    "{0} blocks": "{0} مكعب",
+    "Details": "التفاصيل",
+    "Add favorite": "أضف للمفضلة",
+    "Remove favorite": "أزل من المفضلة",
+    "Damaged record": "سجل تالف",
+    "Name": "الاسم",
+    "Description": "الوصف",
+    "Category": "التصنيف",
+    "Who is it for?": "لمن هذا المبنى؟",
+    "Private (only me)": "خاص (لي فقط)",
+    "Shareable (I may give it to others)": "للمشاركة (قد أعطيه لغيري)",
+    "Size": "الأبعاد",
+    "Created": "أُنشئ",
+    "Changed": "عُدّل",
+    "Block types": "أنواع المكعبات",
+    "Save changes": "حفظ التغييرات",
+    "Saved.": "تم الحفظ.",
+    "Export file": "تصدير ملف",
+    "Share": "مشاركة",
+    "Copy code for the game": "رمز للصق في اللعبة",
+    "Mark it Shareable to share it.": "اجعله «للمشاركة» كي تشاركه.",
+    "Sharing is not supported here, so the file was saved instead.": "المشاركة غير مدعومة هنا، فحُفظ الملف بدلاً منها.",
+    "Part {0} of {1}": "الجزء {0} من {1}",
+    "Copy": "نسخ",
+    "Copied.": "تم النسخ.",
+    "In the game: Import a code, then paste one part at a time.": "في اللعبة: «استيراد رمز»، ثم الصق جزءاً في كل مرة.",
+    "This building is too large for copying. Use the To Minecraft tab.": "المبنى كبير على النسخ. استخدم تبويب «إلى ماينكرافت».",
+    "Move to trash": "نقل إلى المحذوفات",
+    "Restore": "استعادة",
+    "Delete forever": "حذف نهائي",
+    "Delete {0} forever? This cannot be undone.": "حذف {0} نهائياً؟ لا يمكن التراجع.",
+    "Close": "إغلاق",
+    "From a world or a file": "من عالم أو ملف",
+    "Choose a .mcworld exported from Minecraft, a .bplib.json file, or a backup. Nothing already in the library is overwritten.": "اختر ملف mcworld صدّرته من ماينكرافت، أو ملف bplib.json، أو نسخة احتياطية. لا يُستبدل شيء موجود في المكتبة.",
+    "Choose files": "اختيار ملفات",
+    "Or paste a code from the game": "أو الصق رمزاً من اللعبة",
+    "Add pasted code": "إضافة الرمز",
+    "Reading the world… {0}%": "جارٍ قراءة العالم… {0}%",
+    "Reading…": "جارٍ القراءة…",
+    "Added {0}. Already in the library: {1}. Damaged and skipped: {2}.": "أُضيف {0}. موجود من قبل: {1}. تالف وتم تخطيه: {2}.",
+    "No buildings saved by Blueprint Library were found in this world.": "لا توجد في هذا العالم مبانٍ حفظتها مكتبة المخططات.",
+    "Nothing was added.": "لم يُضف شيء.",
+    "Choose buildings": "اختر المباني",
+    "This makes a small Minecraft pack holding the chosen buildings. Open it with Minecraft, then turn on My Blueprints in a world's behaviour packs.": "يُنشئ هذا حزمة ماينكرافت صغيرة فيها المباني المختارة. افتحها بماينكرافت، ثم فعّل My Blueprints في حزم السلوك للعالم.",
+    "Private buildings are listed in game only for the world owner, but the pack travels with the world if you share the world.": "المباني الخاصة تظهر داخل اللعبة لمالك العالم فقط، لكن الحزمة تنتقل مع العالم إن شاركت العالم.",
+    "Select all": "تحديد الكل",
+    "Make Minecraft file": "إنشاء ملف ماينكرافت",
+    "Saved {0}. Open it from Downloads with Minecraft. If it ends in .zip, rename it to .mcpack.": "حُفظ {0}. افتحه من «التنزيلات» بماينكرافت. إذا انتهى بـ zip فغيّر الامتداد إلى mcpack.",
+    "Buildings": "المباني",
+    "In the trash": "في المحذوفات",
+    "Library size": "حجم المكتبة",
+    "Browser storage used": "المستخدم من تخزين المتصفح",
+    "Protected from automatic cleanup": "محمي من التنظيف التلقائي",
+    "Yes": "نعم",
+    "No": "لا",
+    "Ask the browser to protect it": "اطلب من المتصفح حمايته",
+    "Backup": "النسخ الاحتياطي",
+    "A backup is the only copy that survives clearing the browser or losing the phone's app data.": "النسخة الاحتياطية هي الوحيدة التي تبقى إذا مُسحت بيانات المتصفح أو التطبيق.",
+    "Back up everything": "نسخ كل شيء احتياطياً",
+    "Restore a backup": "استعادة نسخة احتياطية",
+    "Last backup: {0}": "آخر نسخة: {0}",
+    "No backup yet.": "لا توجد نسخة بعد.",
+    "Keep a backup file in a folder": "احتفظ بنسخة تلقائية في مجلد",
+    "Choose folder": "اختر مجلداً",
+    "Automatic backups go to: {0}": "النسخ التلقائية تذهب إلى: {0}",
+    "Could not write to the backup folder. Choose it again.": "تعذرت الكتابة في المجلد. اختره مجدداً.",
+    "Works offline": "يعمل دون إنترنت",
+    "Not yet. Open this page from its web address once more.": "ليس بعد. افتح الصفحة من عنوانها مرة أخرى.",
+    "Opened as a file.": "مفتوح كملف.",
+    "Install on the home screen": "تثبيت على الشاشة الرئيسية",
+    "Warning: this browser will not keep your library. Back it up before closing.": "تنبيه: هذا المتصفح لن يحتفظ بمكتبتك. أنشئ نسخة احتياطية قبل الإغلاق.",
+    "Opened from a file: the browser may not keep the library. Make a backup after every change.": "الصفحة مفتوحة من ملف: قد لا يحتفظ المتصفح بالمكتبة. أنشئ نسخة احتياطية بعد كل تغيير."
+  };
+  var lang = "ar";
+  var setLanguage = (l) => {
+    lang = l;
+    document.documentElement.lang = l;
+    document.documentElement.dir = l === "ar" ? "rtl" : "ltr";
+  };
+  var language = () => lang;
+  var t = (text, ...args) => ((lang === "ar" ? AR[text] : void 0) ?? text).replace(/\{(\d)\}/g, (_, i) => String(args[Number(i)] ?? ""));
+
+  // src/phone/thumb.ts
+  var WORDS = [["grass_block", "#6a9a45"], ["leaves", "#4d7c32"], ["dirt", "#86603f"], ["sand", "#dbc990"], ["dark_oak", "#4a2f17"], ["spruce", "#73552f"], ["birch", "#d3c07d"], ["acacia", "#ad5d32"], ["cherry", "#e3b4ae"], ["oak", "#b08f57"], ["deepslate", "#4c4c52"], ["brick", "#9a5a4a"], ["glass", "#bfe3ee"], ["water", "#3b6fd4"], ["quartz", "#ebe6df"], ["iron", "#d8d8d8"], ["gold", "#f2d24a"], ["glowstone", "#f4d98a"], ["black", "#222428"], ["white", "#e9ecec"], ["red", "#a32f2b"], ["light_blue", "#47b0d8"], ["blue", "#3a44a8"], ["green", "#566e22"], ["lime", "#73b81a"], ["yellow", "#f4c426"], ["orange", "#ea7212"], ["purple", "#7a2cae"], ["pink", "#ee90ae"], ["cyan", "#158992"], ["brown", "#72482a"], ["light_gray", "#8e8e86"], ["gray", "#4b5054"], ["stone", "#8a8a8a"], ["cobble", "#7c7c7c"]];
+  var color = (name) => WORDS.find(([w]) => name.includes(w))?.[1] ?? "#9aa3ad";
+  var shade = (hex, f) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * f).toString(16).padStart(2, "0")).join("");
+  function drawThumbnail(canvas, bp) {
+    const [sx, sy, sz] = bp.size, cells = decodeRuns(bp);
+    const at = (x, y, z) => x < sx && y < sy && z < sz && bp.palette[cells[(y * sz + z) * sx + x]].n !== "minecraft:air";
+    const u = Math.min(300 / (sx + sz), 220 / ((sx + sz) / 2 + sy)), h2 = u / 2;
+    canvas.width = 320;
+    canvas.height = 240;
+    const g = canvas.getContext("2d"), ox = 160 + (sz - sx) * u / 2, oy = 120 - ((sx + sz) * h2 / 2 - sy * u) / 2;
+    const face = (points, fill) => {
+      g.beginPath();
+      points.forEach(([x, y]) => g.lineTo(x, y));
+      g.closePath();
+      g.fillStyle = g.strokeStyle = fill;
+      g.fill();
+      g.stroke();
+    };
+    for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
+      if (!at(x, y, z) || at(x + 1, y, z) && at(x, y + 1, z) && at(x, y, z + 1)) continue;
+      const c = color(bp.palette[cells[(y * sz + z) * sx + x]].n), px = ox + (x - z) * u, py = oy + (x + z) * h2 - y * u;
+      if (!at(x, y + 1, z)) face([[px, py - u], [px + u, py - u + h2], [px, py], [px - u, py - u + h2]], c);
+      if (!at(x, y, z + 1)) face([[px - u, py - u + h2], [px, py], [px, py + u], [px - u, py + h2]], shade(c, 0.78));
+      if (!at(x + 1, y, z)) face([[px, py], [px + u, py - u + h2], [px + u, py + h2], [px, py + u]], shade(c, 0.6));
+    }
+  }
+
+  // src/phone/app.ts
+  var icon = () => Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAALElEQVR4nGNgoBbgUXP6D8L7rn/4LxPUBse4+IPcAGLwIPfCaBiM3DAgFwAASMmcN8HVCh4AAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
+  var store;
+  var items = [];
+  var tab = "library";
+  var filter = "all";
+  var query = "";
+  var category = "";
+  var message = "";
+  var installPrompt;
+  var chosen = /* @__PURE__ */ new Set();
+  function h(tag2, props = {}, ...kids) {
+    const e = Object.assign(document.createElement(tag2), props);
+    e.append(...kids.filter((k) => k !== false && k !== void 0));
+    return e;
+  }
+  var button = (label, action, cls = "") => h("button", { type: "button", className: cls, onclick: () => guard(action) }, label);
+  var say = (text) => {
+    message = text;
+    const m = document.getElementById("message");
+    if (m) m.textContent = text;
+  };
+  async function guard(action) {
+    try {
+      await action();
+    } catch (e) {
+      say(t(e.message));
+    }
+  }
+  var day = (ms) => new Date(ms).toLocaleDateString(language() === "ar" ? "ar" : "en-GB");
+  var live = () => items.filter((i) => !i.deleted);
+  var ltr = (text) => h("bdi", { dir: "ltr" }, text);
+  var fileName = (name) => name.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 40) || "building";
+  async function saveFile(name, data, type) {
+    const picker = window.showSaveFilePicker;
+    if (picker) {
+      try {
+        const handle = await picker({ suggestedName: name });
+        const w = await handle.createWritable();
+        await w.write(data);
+        await w.close();
+        return true;
+      } catch (e) {
+        if (e.name === "AbortError") return false;
+      }
+    }
+    const a = h("a", { href: URL.createObjectURL(new Blob([data], { type })), download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+    return true;
+  }
+  async function changed(list) {
+    await store.put(list);
+    items = await store.all();
+    await autoBackup();
+  }
+  var update = (item, change) => changed([{ ...item, ...change, modified: Date.now() }]);
+  var packInfo = async () => await store.meta("pack") ?? { uuid: uuid(), module: uuid(), version: 0 };
+  var backupText = async () => makeBackup(items, await store.meta("pack"));
+  async function autoBackup() {
+    const dir = await store.meta("folder");
+    if (!dir) return;
+    try {
+      if (await dir.queryPermission({ mode: "readwrite" }) !== "granted") return;
+      const file = await dir.getFileHandle("blueprint-library-backup.json", { create: true });
+      const w = await file.createWritable();
+      await w.write(await backupText());
+      await w.close();
+    } catch {
+      say(t("Could not write to the backup folder. Choose it again."));
+    }
+  }
+  async function add(incoming, skipped) {
+    const { added, duplicates } = merge(items, incoming);
+    if (added.length) await changed(added);
+    say(t("Added {0}. Already in the library: {1}. Damaged and skipped: {2}.", added.length, duplicates.length, skipped));
+  }
+  async function importFiles(files) {
+    const incoming = [], problems = [];
+    let skipped = 0;
+    for (const file of files) {
+      try {
+        const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+        if (head[0] === 80 && head[1] === 75) {
+          const r = await extractFromWorld(file, (p) => say(t("Reading the world… {0}%", p)));
+          skipped += r.damaged;
+          if (!r.found.length) problems.push(t("No buildings saved by Blueprint Library were found in this world."));
+          incoming.push(...r.found.map((f) => makeItem(f.bp, { description: f.description, category: f.category })));
+        } else {
+          if (file.size > 6e7) throw new Error("The file is damaged or is not a blueprint.");
+          say(t("Reading…"));
+          const r = importText(await file.text());
+          incoming.push(...r.items);
+          skipped += r.skipped.length;
+          const old = await store.meta("pack");
+          if (r.pack && (!old || old.uuid === r.pack.uuid && old.version < r.pack.version)) await store.setMeta("pack", r.pack);
+        }
+      } catch (e) {
+        problems.push(`${file.name}: ${t(e.message)}`);
+      }
+    }
+    if (incoming.length || skipped) await add(incoming, skipped);
+    else say(t("Nothing was added."));
+    if (problems.length) say(`${message}
+${problems.join("\n")}`);
+  }
+  function picture(item) {
+    const canvas = h("canvas", { width: 320, height: 240 });
+    canvas.setAttribute("aria-label", item.name);
+    new IntersectionObserver((e, o) => {
+      if (!e[0].isIntersecting) return;
+      o.disconnect();
+      try {
+        drawThumbnail(canvas, parseBlueprint(item.data));
+      } catch {
+      }
+    }).observe(canvas);
+    return canvas;
+  }
+  var filtered = () => items.filter((i) => filter === "trash" ? !!i.deleted : !i.deleted).filter((i) => filter === "private" || filter === "public" ? i.visibility === filter : filter === "favorite" ? i.favorite : true).filter((i) => (!category || i.category === category) && `${i.name} ${i.description}`.toLowerCase().includes(query.toLowerCase())).sort((a, b) => b.modified - a.modified);
+  function libraryView() {
+    const cards = h("div", { className: "cards" });
+    const fill = () => {
+      const shown = filtered();
+      cards.replaceChildren(...shown.length ? shown.map(card) : [h("p", {}, t("No buildings here yet. Use Import to add one from a Minecraft world."))]);
+    };
+    fill();
+    const search = h("input", { type: "search", placeholder: t("Search name or description"), value: query });
+    search.oninput = () => {
+      query = search.value;
+      fill();
+    };
+    const cats = h("select", {}, h("option", { value: "" }, t("All categories")), ...CATEGORIES.map((c) => h("option", { value: c, selected: c === category }, t(c))));
+    cats.onchange = () => {
+      category = cats.value;
+      render();
+    };
+    const chips = [["all", "All"], ["private", "Private"], ["public", "Shareable"], ["favorite", "Favorites"], ["trash", "Trash"]].map(([id2, label]) => {
+      const b = button(t(label), () => {
+        filter = id2;
+        render();
+      }, "chip");
+      b.setAttribute("aria-pressed", String(filter === id2));
+      return b;
+    });
+    return [h("div", { className: "row chips" }, ...chips), h("div", { className: "row" }, search, cats), cards];
+  }
+  function card(item) {
+    const problem = verify(item);
+    return h(
+      "article",
+      {},
+      picture(item),
+      h("h3", {}, item.name),
+      h("p", {}, ltr(item.size.join(" × ")), ` · ${t("{0} blocks", item.count)}`),
+      h("p", { className: item.visibility }, t(item.visibility === "public" ? "Shareable" : "Private"), ` · ${t(item.category)}`),
+      problem !== void 0 && h("p", { className: "bad" }, t("Damaged record")),
+      h(
+        "div",
+        { className: "row" },
+        button(t("Details"), () => details(item.id)),
+        button(item.favorite ? "★" : "☆", async () => {
+          await update(item, { favorite: !item.favorite });
+          render();
+        }, "quiet star")
+      )
+    );
+  }
+  function details(id2) {
+    const item = items.find((i) => i.id === id2);
+    const d = document.getElementById("detail");
+    if (!item) return d.close();
+    const close = () => {
+      d.close();
+      render();
+    };
+    const name = h("input", { value: item.name, maxLength: 48 }), desc = h("textarea", { value: item.description, maxLength: 300, rows: 3 });
+    const cat = h("select", {}, ...CATEGORIES.map((c) => h("option", { value: c, selected: c === item.category }, t(c))));
+    const vis = h("select", {}, h("option", { value: "private", selected: item.visibility === "private" }, t("Private (only me)")), h("option", { value: "public", selected: item.visibility === "public" }, t("Shareable (I may give it to others)")));
+    const note = h("p", { role: "status", className: "note" }), codes = h("div", {});
+    let types = [];
+    try {
+      types = [...new Set(parseBlueprint(item.data).palette.map((p) => p.n.replace("minecraft:", "")).filter((n) => n !== "air"))];
+    } catch {
+    }
+    const label = (text, field) => h("label", {}, t(text), field);
+    const json = () => item.data;
+    const nodes = [
+      h("h2", {}, item.name),
+      picture(item),
+      h("p", {}, `${t("Size")}: `, ltr(item.size.join(" × ")), ` · ${t("{0} blocks", item.count)}`),
+      h("p", {}, `${t("Created")}: ${day(item.created)} · ${t("Changed")}: ${day(item.modified)}`),
+      h("details", {}, h("summary", {}, `${t("Block types")} (${types.length})`), h("p", { dir: "ltr" }, types.join(", ")))
+    ];
+    if (item.deleted) nodes.push(h(
+      "div",
+      { className: "row" },
+      button(t("Restore"), async () => {
+        const { deleted: _, ...rest } = item;
+        await changed([rest]);
+        close();
+      }),
+      button(t("Delete forever"), async () => {
+        if (!confirm(t("Delete {0} forever? This cannot be undone.", item.name))) return;
+        await store.remove(item.id);
+        items = await store.all();
+        close();
+      }, "danger")
+    ));
+    else nodes.push(
+      label("Name", name),
+      label("Description", desc),
+      label("Category", cat),
+      label("Who is it for?", vis),
+      note,
+      h(
+        "div",
+        { className: "row" },
+        button(t("Save changes"), async () => {
+          const next = makeItem({ ...parseBlueprint(item.data), name: name.value }, { ...item, name: name.value, description: desc.value, category: cat.value, visibility: vis.value, modified: Date.now() });
+          await changed([next]);
+          details(next.id);
+          document.querySelector("#detail .note").textContent = t("Saved.");
+        }),
+        button(t("Export file"), () => saveFile(`${fileName(item.name)}.bplib.json`, json(), "application/json")),
+        button(t("Share"), async () => {
+          if (item.visibility !== "public") {
+            note.textContent = t("Mark it Shareable to share it.");
+            return;
+          }
+          const nav = navigator;
+          const file = [new File([json()], `${fileName(item.name)}.bplib.json`, { type: "application/json" }), new File([json()], `${fileName(item.name)}.bplib.txt`, { type: "text/plain" })].find((f) => nav.canShare?.({ files: [f] }));
+          if (file) return nav.share({ files: [file], title: item.name }).catch(() => {
+          });
+          await saveFile(`${fileName(item.name)}.bplib.json`, json(), "application/json");
+          note.textContent = t("Sharing is not supported here, so the file was saved instead.");
+        }, "quiet"),
+        button(t("Copy code for the game"), () => {
+          const parts = encodeShare(json());
+          if (parts.length > 12) {
+            note.textContent = t("This building is too large for copying. Use the To Minecraft tab.");
+            return;
+          }
+          codes.replaceChildren(h("p", {}, t("In the game: Import a code, then paste one part at a time.")), ...parts.map((code, i) => {
+            const area = h("textarea", { value: code, readOnly: true, rows: 2, dir: "ltr" });
+            return h("div", {}, area, button(`${t("Copy")} — ${t("Part {0} of {1}", i + 1, parts.length)}`, async () => {
+              try {
+                await navigator.clipboard.writeText(code);
+              } catch {
+                area.select();
+                document.execCommand("copy");
+              }
+              note.textContent = t("Copied.");
+            }, "quiet"));
+          }));
+        }, "quiet"),
+        button(t("Move to trash"), async () => {
+          await update(item, { deleted: Date.now() });
+          close();
+        }, "danger")
+      ),
+      codes
+    );
+    nodes.push(h("div", { className: "row" }, button(t("Close"), close, "quiet")));
+    d.replaceChildren(...nodes.filter((n) => !!n));
+    if (!d.open) d.showModal();
+  }
+  function importView() {
+    const files = h("input", { type: "file", multiple: true, id: "files" });
+    files.onchange = () => guard(async () => {
+      await importFiles([...files.files ?? []]);
+      files.value = "";
+    });
+    const code = h("textarea", { rows: 4, dir: "ltr", placeholder: "BPL1.…", id: "code" });
+    return [
+      h("h2", {}, t("From a world or a file")),
+      h("p", {}, t("Choose a .mcworld exported from Minecraft, a .bplib.json file, or a backup. Nothing already in the library is overwritten.")),
+      h("label", { className: "button" }, t("Choose files"), files),
+      h("h2", {}, t("Or paste a code from the game")),
+      code,
+      button(t("Add pasted code"), async () => {
+        const r = importText(code.value);
+        await add(r.items, r.skipped.length);
+        code.value = "";
+      })
+    ];
+  }
+  function sendView() {
+    const list = live().sort((a, b) => a.name.localeCompare(b.name));
+    const boxes = list.map((item) => {
+      const box = h("input", { type: "checkbox", checked: chosen.has(item.id) });
+      box.onchange = () => {
+        box.checked ? chosen.add(item.id) : chosen.delete(item.id);
+      };
+      return h("label", { className: "pick" }, box, h("span", {}, `${item.name} — `, ltr(item.size.join(" × ")), ` · ${t(item.visibility === "public" ? "Shareable" : "Private")}`));
+    });
+    return [
+      h("h2", {}, t("Choose buildings")),
+      h("p", {}, t("This makes a small Minecraft pack holding the chosen buildings. Open it with Minecraft, then turn on My Blueprints in a world's behaviour packs.")),
+      h("p", { className: "note" }, t("Private buildings are listed in game only for the world owner, but the pack travels with the world if you share the world.")),
+      h(
+        "div",
+        { className: "row" },
+        button(t("Select all"), () => {
+          list.forEach((i) => chosen.add(i.id));
+          render();
+        }, "quiet"),
+        button(t("Make Minecraft file"), async () => {
+          const picked = list.filter((i) => chosen.has(i.id) && verify(i) === void 0);
+          const old = await packInfo(), next = { ...old, version: old.version + 1 };
+          const data = makeLibraryPack(picked, next, icon());
+          const name = `MyBlueprints-v${next.version}.mcpack`;
+          if (!await saveFile(name, data, "application/octet-stream")) return;
+          await store.setMeta("pack", next);
+          say(t("Saved {0}. Open it from Downloads with Minecraft. If it ends in .zip, rename it to .mcpack.", name));
+        })
+      ),
+      ...boxes
+    ];
+  }
+  function storageView() {
+    const bytes = items.reduce((n, i) => n + new Blob([i.data]).size, 0);
+    const kb = (n) => n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1e3)} KB`;
+    const used = h("dd", { dir: "ltr" }, "…"), safe = h("dd", {}, "…"), last = h("p", {}, ""), folder = h("p", {}, ""), offline = h("p", {}, "");
+    navigator.storage?.estimate?.().then((e) => used.textContent = `${kb(e.usage ?? 0)} / ${kb(e.quota ?? 0)}`);
+    navigator.storage?.persisted?.().then((p) => safe.textContent = t(p ? "Yes" : "No"));
+    store.meta("backup").then((when) => last.textContent = when ? t("Last backup: {0}", day(when)) : t("No backup yet."));
+    store.meta("folder").then((dir) => folder.textContent = dir ? t("Automatic backups go to: {0}", dir.name) : "");
+    offline.textContent = location.protocol === "file:" || location.protocol === "content:" ? t("Opened as a file.") : navigator.serviceWorker?.controller ? `✓ ${t("Works offline")}` : t("Not yet. Open this page from its web address once more.");
+    const restore = h("input", { type: "file", id: "restore" });
+    restore.onchange = () => guard(async () => {
+      await importFiles([...restore.files ?? []]);
+      restore.value = "";
+    });
+    const pick = window.showDirectoryPicker;
+    const row = (k, v) => [h("dt", {}, t(k)), v];
+    return [
+      h("h2", {}, t("Storage")),
+      h(
+        "dl",
+        {},
+        ...row("Buildings", h("dd", {}, String(live().length))),
+        ...row("In the trash", h("dd", {}, String(items.length - live().length))),
+        ...row("Library size", h("dd", { dir: "ltr" }, kb(bytes))),
+        ...row("Browser storage used", used),
+        ...row("Protected from automatic cleanup", safe)
+      ),
+      button(t("Ask the browser to protect it"), async () => {
+        safe.textContent = t(await navigator.storage?.persist?.() ? "Yes" : "No");
+      }, "quiet"),
+      offline,
+      installPrompt && button(t("Install on the home screen"), async () => {
+        installPrompt.prompt();
+        installPrompt = void 0;
+      }),
+      h("h2", {}, t("Backup")),
+      h("p", {}, t("A backup is the only copy that survives clearing the browser or losing the phone's app data.")),
+      last,
+      h("div", { className: "row" }, button(t("Back up everything"), async () => {
+        if (await saveFile(`blueprint-backup-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`, await backupText(), "application/json")) {
+          await store.setMeta("backup", Date.now());
+          render();
+        }
+      }), h("label", { className: "button quiet" }, t("Restore a backup"), restore)),
+      pick && h("h2", {}, t("Keep a backup file in a folder")),
+      pick && button(t("Choose folder"), async () => {
+        const dir = await pick({ mode: "readwrite" });
+        await store.setMeta("folder", dir);
+        await autoBackup();
+        render();
+      }, "quiet"),
+      pick && folder
+    ];
+  }
+  var TABS = [["library", "Library"], ["import", "Import"], ["send", "To Minecraft"], ["storage", "Storage"]];
+  var VIEWS = { library: libraryView, import: importView, send: sendView, storage: storageView };
+  function render() {
+    const fromFile = location.protocol === "file:" || location.protocol === "content:";
+    const tabs = TABS.map(([id2, label]) => {
+      const b = button(t(label), () => {
+        tab = id2;
+        message = "";
+        render();
+      });
+      if (tab === id2) b.setAttribute("aria-current", "page");
+      return b;
+    });
+    const main = h(
+      "main",
+      {},
+      h("p", { id: "message", role: "status" }, message),
+      !store.persistent && h("p", { className: "warn" }, t("Warning: this browser will not keep your library. Back it up before closing.")),
+      fromFile && h("p", { className: "warn" }, t("Opened from a file: the browser may not keep the library. Make a backup after every change.")),
+      ...VIEWS[tab]().filter((n) => !!n)
+    );
+    document.getElementById("app").replaceChildren(
+      h(
+        "header",
+        {},
+        h(
+          "div",
+          { className: "title" },
+          h("h1", {}, t("Blueprint Library")),
+          button(language() === "ar" ? "English" : "العربية", async () => {
+            setLanguage(language() === "ar" ? "en" : "ar");
+            await store.setMeta("lang", language());
+            render();
+          }, "lang")
+        ),
+        h("nav", {}, ...tabs)
+      ),
+      main
+    );
+  }
+  async function start() {
+    store = await openStore();
+    setLanguage(await store.meta("lang") ?? (navigator.language.startsWith("ar") ? "ar" : "en"));
+    items = await store.all();
+    render();
+    if (location.protocol.startsWith("http") && "serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(() => {
+      });
+      navigator.storage?.persist?.();
+    }
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      installPrompt = e;
+      if (tab === "storage") render();
+    });
+  }
+  start();
+})();
+</script>
+</body>
+</html>
